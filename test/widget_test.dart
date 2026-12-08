@@ -1,30 +1,34 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:trade/data/market_data_feed.dart';
 import 'package:trade/main.dart';
+import 'package:trade/state/app_state.dart';
+import 'package:trade/state/price_store.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('App renders shell tabs', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final appState = AppState(prefs);
+    final feed = MarketDataFeed(ticksPerSecondPerStock: 1);
+    final priceStore = PriceStore(feed);
+    feed.start();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpWidget(TradeApp(
+      appState: appState,
+      feed: feed,
+      priceStore: priceStore,
+    ));
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('Watchlists'), findsWidgets);
+    expect(find.text('Market'), findsOneWidget);
+    expect(find.text('Holdings'), findsWidgets);
+
+    // Unmount so TradeApp disposes resources cleanly.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }
