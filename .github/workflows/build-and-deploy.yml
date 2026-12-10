@@ -365,7 +365,7 @@ jobs:
             --build-number="${BUILD_NUMBER}"
 
       - name: Archive & export signed iOS IPA
-        if: ${{ steps.ios_signing.outputs.signed == 'false' }}
+        if: ${{ steps.ios_signing.outputs.signed == 'true' }}
         shell: bash
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
@@ -608,12 +608,37 @@ jobs:
       - build_and_deploy_ios
       - build_and_deploy_macos
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'release' || inputs.deploy_target == 'all'))
+      !cancelled() &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       github.ref == 'refs/heads/main' ||
+       (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'release' || inputs.deploy_target == 'all')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Verify upstream jobs succeeded
+        shell: bash
+        env:
+          ANALYZE_RESULT: ${{ needs.analyze_and_test.result }}
+          ANDROID_RESULT: ${{ needs.build_and_deploy_android.result }}
+          IOS_RESULT: ${{ needs.build_and_deploy_ios.result }}
+          MACOS_RESULT: ${{ needs.build_and_deploy_macos.result }}
+        run: |
+          failed=0
+          for pair in \
+            "analyze_and_test:${ANALYZE_RESULT}" \
+            "build_and_deploy_android:${ANDROID_RESULT}" \
+            "build_and_deploy_ios:${IOS_RESULT}" \
+            "build_and_deploy_macos:${MACOS_RESULT}"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "${result}" != "success" ]]; then
+              echo "::error::${job} finished with result '${result}'; refusing to publish a release"
+              failed=1
+            fi
+          done
+          exit "${failed}"
+
       - name: Download Android artifacts
         uses: actions/download-artifact@v4
         with:
