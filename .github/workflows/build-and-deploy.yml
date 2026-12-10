@@ -365,7 +365,7 @@ jobs:
             --build-number="${BUILD_NUMBER}"
 
       - name: Archive & export signed iOS IPA
-        if: ${{ steps.ios_signing.outputs.signed == 'true' }}
+        if: ${{ steps.ios_signing.outputs.signed == 'false' }}
         shell: bash
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
