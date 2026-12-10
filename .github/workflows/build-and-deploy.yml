@@ -151,9 +151,22 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check configured secrets
+        id: secrets_check
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
+          FIREBASE_SERVICE_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        shell: bash
+        run: |
+          echo "android_signing=$([[ -n "$ANDROID_KEYSTORE_BASE64" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "firebase=$([[ -n "$FIREBASE_ANDROID_APP_ID" && -n "$FIREBASE_SERVICE_CREDENTIALS" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "google_play=$([[ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Configure Android release signing
         id: android_signing
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: ${{ steps.secrets_check.outputs.android_signing == 'true' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -192,8 +205,7 @@ jobs:
           (github.ref == 'refs/heads/main' ||
            startsWith(github.ref, 'refs/tags/v') ||
            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'firebase' || inputs.deploy_target == 'all'))) &&
-          secrets.FIREBASE_ANDROID_APP_ID != '' &&
-          secrets.FIREBASE_SERVICE_CREDENTIALS != ''
+          steps.secrets_check.outputs.firebase == 'true'
         uses: wzieba/Firebase-Distribution-Github-Action@v1
         with:
           appId: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
@@ -206,7 +218,7 @@ jobs:
         if: >-
           (startsWith(github.ref, 'refs/tags/v') ||
            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'stores' || inputs.deploy_target == 'all'))) &&
-          secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' &&
+          steps.secrets_check.outputs.google_play == 'true' &&
           steps.android_signing.outputs.signed == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
@@ -239,9 +251,25 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check configured secrets
+        id: secrets_check
+        env:
+          IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          FIREBASE_IOS_APP_ID: ${{ secrets.FIREBASE_IOS_APP_ID }}
+          FIREBASE_SERVICE_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        shell: bash
+        run: |
+          echo "ios_signing=$([[ -n "$IOS_BUILD_CERTIFICATE_BASE64" && -n "$IOS_PROVISION_PROFILE_BASE64" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "firebase=$([[ -n "$FIREBASE_IOS_APP_ID" && -n "$FIREBASE_SERVICE_CREDENTIALS" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "app_store_connect=$([[ -n "$APP_STORE_CONNECT_API_KEY_ID" && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_API_KEY_BASE64" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Configure Apple signing & provisioning
         id: ios_signing
-        if: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 != '' && secrets.IOS_PROVISION_PROFILE_BASE64 != '' }}
+        if: ${{ steps.secrets_check.outputs.ios_signing == 'true' }}
         env:
           IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
           IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
@@ -380,8 +408,7 @@ jobs:
            startsWith(github.ref, 'refs/tags/v') ||
            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'firebase' || inputs.deploy_target == 'all'))) &&
           steps.ios_signing.outputs.adhoc_ready == 'true' &&
-          secrets.FIREBASE_IOS_APP_ID != '' &&
-          secrets.FIREBASE_SERVICE_CREDENTIALS != ''
+          steps.secrets_check.outputs.firebase == 'true'
         uses: wzieba/Firebase-Distribution-Github-Action@v1
         with:
           appId: ${{ secrets.FIREBASE_IOS_APP_ID }}
@@ -395,9 +422,7 @@ jobs:
           (startsWith(github.ref, 'refs/tags/v') ||
            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'stores' || inputs.deploy_target == 'all'))) &&
           steps.ios_signing.outputs.signed == 'true' &&
-          secrets.APP_STORE_CONNECT_API_KEY_ID != '' &&
-          secrets.APP_STORE_CONNECT_ISSUER_ID != '' &&
-          secrets.APP_STORE_CONNECT_API_KEY_BASE64 != ''
+          steps.secrets_check.outputs.app_store_connect == 'true'
         env:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -439,9 +464,24 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check configured secrets
+        id: secrets_check
+        env:
+          MACOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.MACOS_BUILD_CERTIFICATE_BASE64 }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_INSTALLER_SIGNING_IDENTITY: ${{ secrets.MACOS_INSTALLER_SIGNING_IDENTITY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        shell: bash
+        run: |
+          echo "macos_signing=$([[ -n "$MACOS_BUILD_CERTIFICATE_BASE64" && -n "$MACOS_SIGNING_IDENTITY" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "macos_installer=$([[ -n "$MACOS_INSTALLER_SIGNING_IDENTITY" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "app_store_connect=$([[ -n "$APP_STORE_CONNECT_API_KEY_ID" && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_API_KEY_BASE64" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Configure macOS signing certificate
         id: macos_signing
-        if: ${{ secrets.MACOS_BUILD_CERTIFICATE_BASE64 != '' && secrets.MACOS_SIGNING_IDENTITY != '' }}
+        if: ${{ steps.secrets_check.outputs.macos_signing == 'true' }}
         env:
           MACOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.MACOS_BUILD_CERTIFICATE_BASE64 }}
           MACOS_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_BASE64 }}
@@ -498,9 +538,7 @@ jobs:
       - name: Notarize and staple macOS DMG
         if: >-
           steps.macos_signing.outputs.signed == 'true' &&
-          secrets.APP_STORE_CONNECT_API_KEY_ID != '' &&
-          secrets.APP_STORE_CONNECT_ISSUER_ID != '' &&
-          secrets.APP_STORE_CONNECT_API_KEY_BASE64 != ''
+          steps.secrets_check.outputs.app_store_connect == 'true'
         env:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -523,10 +561,8 @@ jobs:
           (startsWith(github.ref, 'refs/tags/v') ||
            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'stores' || inputs.deploy_target == 'all'))) &&
           steps.macos_signing.outputs.signed == 'true' &&
-          secrets.MACOS_INSTALLER_SIGNING_IDENTITY != '' &&
-          secrets.APP_STORE_CONNECT_API_KEY_ID != '' &&
-          secrets.APP_STORE_CONNECT_ISSUER_ID != '' &&
-          secrets.APP_STORE_CONNECT_API_KEY_BASE64 != ''
+          steps.secrets_check.outputs.macos_installer == 'true' &&
+          steps.secrets_check.outputs.app_store_connect == 'true'
         env:
           MACOS_INSTALLER_SIGNING_IDENTITY: ${{ secrets.MACOS_INSTALLER_SIGNING_IDENTITY }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
