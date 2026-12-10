@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../state/price_store.dart';
 import '../../main.dart';
 import '../../widgets/flash_price.dart';
+import '../../widgets/responsive.dart';
 import '../ticket/order_ticket_sheet.dart';
 
 class WatchlistScreen extends StatefulWidget {
@@ -61,22 +62,24 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
               const SizedBox(width: 4),
             ],
           ),
-          body: Column(
-            children: [
-              _WatchlistPicker(
-                watchlists: watchlists,
-                selectedId: selected.id,
-                onSelected: (id) => setState(() => _selectedId = id),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: selected.symbols.isEmpty
-                    ? _EmptySymbols(
-                        onAdd: () => _showAddStockSheet(context, selected),
-                      )
-                    : _WatchlistBody(watchlist: selected),
-              ),
-            ],
+          body: MaxWidth(
+            child: Column(
+              children: [
+                _WatchlistPicker(
+                  watchlists: watchlists,
+                  selectedId: selected.id,
+                  onSelected: (id) => setState(() => _selectedId = id),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: selected.symbols.isEmpty
+                      ? _EmptySymbols(
+                          onAdd: () => _showAddStockSheet(context, selected),
+                        )
+                      : _WatchlistBody(watchlist: selected),
+                ),
+              ],
+            ),
           ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () => _showAddStockSheet(context, selected),
@@ -191,35 +194,72 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
     required String action,
     String initial = '',
   }) async {
-    final controller = TextEditingController(text: initial);
     final result = await showDialog<String>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Name',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (v) => Navigator.pop(context, v.trim()),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: Text(action),
-            ),
-          ],
-        );
-      },
+      builder: (context) => _NameDialog(
+        title: title,
+        action: action,
+        initial: initial,
+      ),
     );
-    controller.dispose();
     if (result == null || result.trim().isEmpty) return null;
     return result.trim();
+  }
+}
+
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({
+    required this.title,
+    required this.action,
+    required this.initial,
+  });
+
+  final String title;
+  final String action;
+  final String initial;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, _controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(
+          labelText: 'Name',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: Text(widget.action)),
+      ],
+    );
   }
 }
 
@@ -316,6 +356,7 @@ class _HeaderRow extends StatelessWidget {
           color: Colors.grey.shade600,
           fontWeight: FontWeight.w600,
         );
+    final compact = isCompact(context);
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -324,7 +365,10 @@ class _HeaderRow extends StatelessWidget {
           const SizedBox(width: 32),
           Expanded(flex: 4, child: Text('SYMBOL', style: style)),
           Expanded(flex: 3, child: Text('LTP', style: style, textAlign: TextAlign.right)),
-          Expanded(flex: 4, child: Text('CHG / CHG%', style: style, textAlign: TextAlign.right)),
+          Expanded(
+            flex: 4,
+            child: Text(compact ? 'CHG%' : 'CHG / CHG%', style: style, textAlign: TextAlign.right),
+          ),
           const SizedBox(width: 40),
         ],
       ),
@@ -351,6 +395,7 @@ class _WatchlistRow extends StatelessWidget {
     // Critical: listen to the symbol's notifier (not index) so reorder keeps
     // the correct live price binding.
     final listenable = priceStore.listenable(symbol);
+    final compact = isCompact(context);
     return Material(
       color: Colors.white,
       child: InkWell(
@@ -371,6 +416,7 @@ class _WatchlistRow extends StatelessWidget {
                 child: Text(
                   symbol,
                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               Expanded(
@@ -380,17 +426,22 @@ class _WatchlistRow extends StatelessWidget {
                   builder: (context, tick, _) {
                     return Align(
                       alignment: Alignment.centerRight,
-                      child: FlashPrice(
-                        paise: tick.ltpPaise,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: FlashPrice(
+                          paise: tick.ltpPaise,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     );
                   },
                 ),
               ),
+              const SizedBox(width: 8),
               Expanded(
                 flex: 4,
                 child: ValueListenableBuilder<PriceTick>(
@@ -403,9 +454,14 @@ class _WatchlistRow extends StatelessWidget {
                         : down
                             ? const Color(0xFFD93A3A)
                             : Colors.grey.shade700;
+                    final text = compact
+                        ? '${tick.changePercent >= 0 ? '+' : ''}${tick.changePercent.toStringAsFixed(2)}%'
+                        : '${tick.changePaise >= 0 ? '+' : ''}${(tick.changePaise / 100).toStringAsFixed(2)} (${tick.changePercent >= 0 ? '+' : ''}${tick.changePercent.toStringAsFixed(2)}%)';
                     return Text(
-                      '${tick.changePaise >= 0 ? '+' : ''}${(tick.changePaise / 100).toStringAsFixed(2)} (${tick.changePercent >= 0 ? '+' : ''}${tick.changePercent.toStringAsFixed(2)}%)',
+                      text,
                       textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: color,
                         fontSize: 13,

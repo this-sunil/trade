@@ -6,13 +6,14 @@ import '../../data/models.dart';
 import '../../main.dart';
 import '../../state/app_state.dart';
 import '../../widgets/flash_price.dart';
+import '../../widgets/responsive.dart';
 
 Future<void> openOrderTicket(
   BuildContext context, {
   required String symbol,
   OrderSide initialSide = OrderSide.buy,
-}) {
-  return showModalBottomSheet<void>(
+}) async {
+  final order = await showModalBottomSheet<OrderRecord>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -22,6 +23,11 @@ Future<void> openOrderTicket(
       symbol: symbol,
       initialSide: initialSide,
     ),
+  );
+  if (order == null || !context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => _OrderConfirmationDialog(order: order),
   );
 }
 
@@ -45,15 +51,22 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
   String? _error;
   bool _submitting = false;
 
+  void _onQtyChanged() {
+    if (_error != null) {
+      setState(() => _error = null);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _side = widget.initialSide;
-    _qtyController.addListener(() => setState(() => _error = null));
+    _qtyController.addListener(_onQtyChanged);
   }
 
   @override
   void dispose() {
+    _qtyController.removeListener(_onQtyChanged);
     _qtyController.dispose();
     super.dispose();
   }
@@ -70,10 +83,15 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
       builder: (context, _) {
         final holding = appState.holdingFor(widget.symbol);
         final heldQty = holding?.quantity ?? 0;
+        final maxSheetWidth = isCompact(context) ? double.infinity : 620.0;
 
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottomInset),
-          child: ValueListenableBuilder(
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxSheetWidth),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottomInset),
+              child: ValueListenableBuilder<PriceTick>(
             valueListenable: priceStore.listenable(widget.symbol),
             builder: (context, tick, _) {
               final ltp = tick.ltpPaise;
@@ -220,7 +238,7 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onPressed: _submitting ? null : () => _submit(context, ltp),
+                        onPressed: _submitting ? null : () => _submit(context),
                         child: _submitting
                             ? const SizedBox(
                                 width: 22,
@@ -244,6 +262,8 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
                 ),
               );
             },
+              ),
+            ),
           ),
         );
       },
@@ -259,7 +279,7 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
     return null;
   }
 
-  Future<void> _submit(BuildContext context, int ltpPaise) async {
+  Future<void> _submit(BuildContext context) async {
     final qtyError = _qtyErrorText(_qtyController.text);
     if (qtyError != null) {
       setState(() => _error = qtyError);
@@ -267,13 +287,15 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
     }
     final qty = Qty.parse(_qtyController.text)!;
     final scope = AppScope.of(context);
-    final rootNavigator = Navigator.of(context);
+    // Execute at the current LTP at the moment of submission.
+    final ltpPaise = scope.priceStore.current(widget.symbol).ltpPaise;
 
     setState(() {
       _submitting = true;
       _error = null;
     });
 
+    final navigator = Navigator.of(context);
     try {
       final order = await scope.appState.placeOrder(
         symbol: widget.symbol,
@@ -282,14 +304,7 @@ class _OrderTicketSheetState extends State<OrderTicketSheet> {
         ltpPaise: ltpPaise,
       );
       if (!mounted) return;
-      rootNavigator.pop(); // close sheet
-      // Show confirmation on the root navigator context.
-      if (rootNavigator.mounted) {
-        await showDialog<void>(
-          context: rootNavigator.context,
-          builder: (context) => _OrderConfirmationDialog(order: order),
-        );
-      }
+      navigator.pop(order); // close sheet, return order
     } on OrderException catch (e) {
       if (!mounted) return;
       setState(() {

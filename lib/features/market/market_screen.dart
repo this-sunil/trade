@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../state/price_store.dart';
 import '../../main.dart';
 import '../../widgets/flash_price.dart';
+import '../../widgets/responsive.dart';
 import '../ticket/order_ticket_sheet.dart';
 
 class MarketScreen extends StatelessWidget {
@@ -28,21 +29,24 @@ class MarketScreen extends StatelessWidget {
           const SizedBox(width: 4),
         ],
       ),
-      body: Column(
-        children: [
-          _MarketHeader(),
-          const Divider(height: 1),
-          Expanded(
-            child: ListView.separated(
-              itemCount: symbols.length,
-              separatorBuilder: (context, index) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final symbol = symbols[index];
-                return _MarketRow(symbol: symbol, priceStore: priceStore);
-              },
+      body: MaxWidth(
+        child: Column(
+          children: [
+            _MarketHeader(),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView.separated(
+                padding: const EdgeInsets.only(bottom: 12),
+                itemCount: symbols.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final symbol = symbols[index];
+                  return _MarketRow(symbol: symbol, priceStore: priceStore);
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -146,10 +150,11 @@ class _MarketRow extends StatelessWidget {
         child: ValueListenableBuilder<PriceTick>(
           valueListenable: listenable,
           builder: (context, tick, _) {
+            final compact = isCompact(context);
             return Row(
               children: [
                 Expanded(
-                  flex: 4,
+                  flex: compact ? 4 : 3,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -159,6 +164,7 @@ class _MarketRow extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           fontSize: 15,
                         ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -175,23 +181,29 @@ class _MarketRow extends StatelessWidget {
                   flex: 3,
                   child: Align(
                     alignment: Alignment.centerRight,
-                    child: FlashPrice(
-                      paise: tick.ltpPaise,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: FlashPrice(
+                        paise: tick.ltpPaise,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Expanded(
-                  flex: 4,
+                  flex: compact ? 4 : 3,
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: _ChangePill(
                       changePaise: tick.changePaise,
                       changePercent: tick.changePercent,
+                      compact: compact,
                     ),
                   ),
                 ),
@@ -208,9 +220,11 @@ class _ChangePill extends StatelessWidget {
   const _ChangePill({
     required this.changePaise,
     required this.changePercent,
+    this.compact = false,
   });
   final int changePaise;
   final double changePercent;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -243,7 +257,9 @@ class _ChangePill extends StatelessWidget {
           Icon(icon, size: 18, color: color),
           Flexible(
             child: Text(
-              '${(changePaise / 100).toStringAsFixed(2)} (${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%)',
+              compact
+                  ? '${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%'
+                  : '${(changePaise / 100).toStringAsFixed(2)} (${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%)',
               style: TextStyle(
                 color: color,
                 fontWeight: FontWeight.w600,
@@ -251,6 +267,7 @@ class _ChangePill extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
               overflow: TextOverflow.ellipsis,
+              maxLines: 1,
             ),
           ),
         ],

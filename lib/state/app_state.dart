@@ -1,9 +1,9 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants.dart';
+import '../data/app_storage.dart';
 import '../data/models.dart';
 
 class AppState extends ChangeNotifier {
@@ -13,11 +13,9 @@ class AppState extends ChangeNotifier {
   static const _kBalance = 'balance_paise_v1';
   static const _kTickRate = 'tick_rate_v1';
 
-  AppState(this._prefs) {
-    _load();
-  }
+  AppState(this._storage);
 
-  final SharedPreferences _prefs;
+  final AppStorage _storage;
   final Random _rand = Random();
 
   List<Watchlist> _watchlists = [];
@@ -41,8 +39,20 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  void _load() {
-    final wlRaw = _prefs.getString(_kWatchlists);
+  Future<void> load() async {
+    final results = await Future.wait<String?>([
+      _storage.read(_kWatchlists),
+      _storage.read(_kHoldings),
+      _storage.read(_kOrders),
+      _storage.read(_kBalance),
+      _storage.read(_kTickRate),
+    ]);
+    final wlRaw = results[0];
+    final hRaw = results[1];
+    final oRaw = results[2];
+    final balanceRaw = results[3];
+    final tickRateRaw = results[4];
+
     if (wlRaw != null && wlRaw.isNotEmpty) {
       try {
         _watchlists = Watchlist.decodeList(wlRaw);
@@ -58,9 +68,9 @@ class AppState extends ChangeNotifier {
           symbols: const ['RELIANCE', 'TCS', 'INFY', 'HDFCBANK'],
         ),
       ];
+      await _persistWatchlists();
     }
 
-    final hRaw = _prefs.getString(_kHoldings);
     if (hRaw != null && hRaw.isNotEmpty) {
       try {
         _holdings = Holding.decodeList(hRaw);
@@ -69,7 +79,6 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    final oRaw = _prefs.getString(_kOrders);
     if (oRaw != null && oRaw.isNotEmpty) {
       try {
         _orders = OrderRecord.decodeList(oRaw);
@@ -78,31 +87,32 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    _balancePaise = _prefs.getInt(_kBalance) ?? AppDefaults.initialBalancePaise;
-    _tickRate = _prefs.getInt(_kTickRate) ?? AppDefaults.ticksPerSecondPerStock;
+    _balancePaise = int.tryParse(balanceRaw ?? '') ?? AppDefaults.initialBalancePaise;
+    _tickRate = (int.tryParse(tickRateRaw ?? '') ?? AppDefaults.ticksPerSecondPerStock)
+        .clamp(1, AppDefaults.maxTicksPerSecondPerStock);
     _loaded = true;
     notifyListeners();
   }
 
   Future<void> _persistWatchlists() async {
-    await _prefs.setString(_kWatchlists, Watchlist.encodeList(_watchlists));
+    await _storage.write(_kWatchlists, Watchlist.encodeList(_watchlists));
   }
 
   Future<void> _persistHoldings() async {
-    await _prefs.setString(_kHoldings, Holding.encodeList(_holdings));
+    await _storage.write(_kHoldings, Holding.encodeList(_holdings));
   }
 
   Future<void> _persistOrders() async {
-    await _prefs.setString(_kOrders, OrderRecord.encodeList(_orders));
+    await _storage.write(_kOrders, OrderRecord.encodeList(_orders));
   }
 
   Future<void> _persistBalance() async {
-    await _prefs.setInt(_kBalance, _balancePaise);
+    await _storage.write(_kBalance, _balancePaise.toString());
   }
 
   Future<void> setTickRate(int rate) async {
     _tickRate = rate.clamp(1, AppDefaults.maxTicksPerSecondPerStock);
-    await _prefs.setInt(_kTickRate, _tickRate);
+    await _storage.write(_kTickRate, _tickRate.toString());
     notifyListeners();
   }
 
@@ -171,9 +181,11 @@ class AppState extends ChangeNotifier {
       if (oldIndex < 0 || oldIndex >= list.length) return w;
       var target = newIndex;
       if (target > oldIndex) target -= 1;
-      if (target < 0 || target >= list.length) target = list.length - 1;
+      target = target.clamp(0, list.length - 1);
       final item = list.removeAt(oldIndex);
-      list.insert(target, item);
+      // After removal, valid insert range is 0..list.length (end allowed).
+      final insertIndex = target.clamp(0, list.length);
+      list.insert(insertIndex, item);
       return w.copyWith(symbols: list);
     }).toList();
     await _persistWatchlists();

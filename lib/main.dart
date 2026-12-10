@@ -1,23 +1,27 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_router.dart';
+import 'data/app_storage.dart';
 import 'data/market_data_feed.dart';
 import 'state/app_state.dart';
 import 'state/price_store.dart';
-import 'features/shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final prefs = await SharedPreferences.getInstance();
-  final appState = AppState(prefs);
+  final storage = AppStorage();
+  final appState = AppState(storage);
+  await appState.load();
   final feed = MarketDataFeed(ticksPerSecondPerStock: appState.tickRate);
   final priceStore = PriceStore(feed);
+  final router = createRouter();
   feed.start();
 
   runApp(TradeApp(
     appState: appState,
     feed: feed,
     priceStore: priceStore,
+    router: router,
   ));
 }
 
@@ -50,11 +54,13 @@ class TradeApp extends StatefulWidget {
     required this.appState,
     required this.feed,
     required this.priceStore,
+    required this.router,
   });
 
   final AppState appState;
   final MarketDataFeed feed;
   final PriceStore priceStore;
+  final GoRouter router;
 
   @override
   State<TradeApp> createState() => _TradeAppState();
@@ -66,6 +72,7 @@ class _TradeAppState extends State<TradeApp> {
     widget.priceStore.dispose();
     widget.feed.dispose();
     widget.appState.dispose();
+    widget.router.dispose();
     super.dispose();
   }
 
@@ -79,9 +86,10 @@ class _TradeAppState extends State<TradeApp> {
       appState: widget.appState,
       feed: widget.feed,
       priceStore: widget.priceStore,
-      child: MaterialApp(
+      child: MaterialApp.router(
         title: 'Trade',
         debugShowCheckedModeBanner: false,
+        routerConfig: widget.router,
         theme: ThemeData(
           colorScheme: colorScheme,
           useMaterial3: true,
@@ -103,7 +111,6 @@ class _TradeAppState extends State<TradeApp> {
           ),
           dividerColor: const Color(0xFFE6E8EF),
         ),
-        home: const AppShell(),
       ),
     );
   }

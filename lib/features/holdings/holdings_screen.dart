@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../../state/price_store.dart';
 import '../../main.dart';
 import '../../widgets/flash_price.dart';
+import '../../widgets/responsive.dart';
 import '../ticket/order_ticket_sheet.dart';
 
 enum HoldingSort { pnlDesc, pnlAsc, symbol, valueDesc }
@@ -114,16 +115,15 @@ class _HoldingsScreenState extends State<HoldingsScreen> {
     }
 
     final next = list.map((h) => h.symbol).toList();
+    if (!mounted) return;
     if (!listEquals(next, _sortedSymbols)) {
       setState(() {
         _sortedSymbols = next;
       });
-    } else {
-      // No order change; rows update themselves via their own listenables.
-      // But we may need to rebuild if holdings list changed (e.g. qty/avg cost).
-      // Trigger a lightweight rebuild.
-      if (mounted) setState(() {});
     }
+    // No extra setState when order is unchanged:
+    // - price changes are rendered by per-row ValueListenableBuilders / aggregate ticker
+    // - holdings data changes are rendered by AnimatedBuilder(appState)
   }
 
   @override
@@ -168,28 +168,30 @@ class _HoldingsScreenState extends State<HoldingsScreen> {
           ),
           body: holdings.isEmpty
               ? const _EmptyHoldings()
-              : Column(
-                  children: [
-                    _PortfolioSummary(holdings: holdings, priceStore: priceStore),
-                    _SortBar(sort: _sort),
-                    const Divider(height: 1),
-                    Expanded(
-                      child: ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 24),
-                        itemCount: displaySymbols.length,
-                        separatorBuilder: (context, index) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final symbol = displaySymbols[index];
-                          final holding = holdings.firstWhere((h) => h.symbol == symbol);
-                          return _HoldingRow(
-                            key: ValueKey(symbol),
-                            holding: holding,
-                            priceStore: priceStore,
-                          );
-                        },
+              : MaxWidth(
+                  child: Column(
+                    children: [
+                      _PortfolioSummary(holdings: holdings, priceStore: priceStore),
+                      _SortBar(sort: _sort),
+                      const Divider(height: 1),
+                      Expanded(
+                        child: ListView.separated(
+                          padding: const EdgeInsets.only(bottom: 24),
+                          itemCount: displaySymbols.length,
+                          separatorBuilder: (context, index) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final symbol = displaySymbols[index];
+                            final holding = holdings.firstWhere((h) => h.symbol == symbol);
+                            return _HoldingRow(
+                              key: ValueKey(symbol),
+                              holding: holding,
+                              priceStore: priceStore,
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
         );
       },
@@ -429,6 +431,71 @@ class _HoldingRow extends StatelessWidget {
             final pnlPct = holding.pnlPercent(ltp);
             final currentValue = holding.currentValuePaise(ltp);
             final pnlColor = pnl >= 0 ? const Color(0xFF1B8F5A) : const Color(0xFFD93A3A);
+            final compact = isCompact(context);
+
+            if (compact) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          holding.symbol,
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                        ),
+                      ),
+                      FlashPrice(
+                        paise: ltp,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${holding.quantity} shares · Avg ${Money.formatRupees(holding.avgCostPaise)}',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Invested ${Money.formatRupees(holding.investedPaise)}',
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            Money.formatRupees(currentValue),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          Text(
+                            '${Money.formatSignedRupees(pnl)} (${Money.formatPercent(pnlPct)})',
+                            style: TextStyle(
+                              color: pnlColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            }
 
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
