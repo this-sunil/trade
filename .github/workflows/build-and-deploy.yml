@@ -45,7 +45,6 @@ env:
   ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'com.brand.vehiclerepairservice' }}
   IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.vehiclerepairservice' }}
   MACOS_APP_NAME: ${{ vars.MACOS_APP_NAME || 'vehicle_repair_service' }}
-  FLUTTER_FLAVOR: ${{ vars.FLUTTER_FLAVOR || 'production' }}
 
 # Required / Optional Repository Secrets:
 #
@@ -233,21 +232,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Building Android flavor: ${FLUTTER_FLAVOR}"
+          echo "Building standard Android release artifacts."
           flutter build apk \
             --release \
-            --flavor "${FLUTTER_FLAVOR}" \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}"
 
           flutter build appbundle \
             --release \
-            --flavor "${FLUTTER_FLAVOR}" \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}"
 
-          APK_PATH="build/app/outputs/flutter-apk/app-${FLUTTER_FLAVOR}-release.apk"
-          AAB_PATH="build/app/outputs/bundle/${FLUTTER_FLAVOR}Release/app-${FLUTTER_FLAVOR}-release.aab"
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          AAB_PATH="build/app/outputs/bundle/release/app-release.aab"
 
           if [[ ! -f "${APK_PATH}" ]]; then
             echo "::error::Expected APK was not generated: ${APK_PATH}"
@@ -268,8 +265,8 @@ jobs:
         with:
           name: android-artifacts
           path: |
-            build/app/outputs/flutter-apk/app-${{ env.FLUTTER_FLAVOR }}-release.apk
-            build/app/outputs/bundle/${{ env.FLUTTER_FLAVOR }}Release/app-${{ env.FLUTTER_FLAVOR }}-release.aab
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
 
@@ -284,7 +281,7 @@ jobs:
           appId: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
           serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
           groups: ${{ secrets.FIREBASE_TESTER_GROUPS || 'testers' }}
-          file: build/app/outputs/flutter-apk/app-${{ env.FLUTTER_FLAVOR }}-release.apk
+          file: build/app/outputs/flutter-apk/app-release.apk
           releaseNotes: "Build ${{ needs.analyze_and_test.outputs.build_name }} (${{ needs.analyze_and_test.outputs.build_number }}) from ${{ github.sha }}"
 
       - name: Deploy Android AAB to Google Play
@@ -297,7 +294,7 @@ jobs:
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.ANDROID_PACKAGE_NAME }}
-          releaseFiles: build/app/outputs/bundle/${{ env.FLUTTER_FLAVOR }}Release/app-${{ env.FLUTTER_FLAVOR }}-release.aab
+          releaseFiles: build/app/outputs/bundle/release/app-release.aab
           track: ${{ inputs.android_track || 'internal' }}
           status: completed
 
@@ -441,39 +438,27 @@ jobs:
           echo "profile_name=${APPSTORE_NAME}" >> "$GITHUB_OUTPUT"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build iOS release artifacts (without flavor)
+      - name: Build iOS release artifacts
         env:
           BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
           BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
-          IOS_SIGNING_ENABLED: ${{ steps.secrets_check.outputs.ios_signing }}
         shell: bash
         run: |
           set -euo pipefail
-
-          flutter build ios --release --no-codesign \
+          echo "Building standard iOS release artifacts."
+          flutter build ios \
+            --release \
+            --no-codesign \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}"
-
-          APP_PATH="build/ios/iphoneos/Runner.app"
-          if [[ ! -d "$APP_PATH" ]]; then
-            echo "::error::Expected iOS app was not generated at $APP_PATH"
-            find build/ios -maxdepth 5 -print || true
-            exit 1
-          fi
-
-          # No signing secrets: keep a downloadable unsigned app artifact.
-          if [[ "$IOS_SIGNING_ENABLED" != "true" ]]; then
-            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/ios/ios-unsigned-app.zip
-            echo "Created unsigned iOS app artifact: build/ios/ios-unsigned-app.zip"
-          fi
 
       - name: Archive & export signed iOS IPA
         if: ${{ steps.ios_signing.outputs.signed == 'true' }}
         shell: bash
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
-            -scheme Runner \
-            -configuration Release \
+            -scheme "Runner" \
+            -configuration "Release" \
             -archivePath "build/ios/archive/Runner.xcarchive" \
             archive \
             CODE_SIGN_STYLE=Manual \
@@ -499,14 +484,12 @@ jobs:
             mv "$ADHOC_IPA" build/ios/ipa-adhoc/production-adhoc.ipa
           fi
 
-      - name: Upload iOS release artifact (signed IPA or unsigned app)
-        if: always() && !cancelled()
+      - name: Upload signed iOS IPA artifact
+        if: ${{ steps.ios_signing.outputs.signed == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-artifacts
-          path: |
-            build/ios/ipa/*.ipa
-            build/ios/ios-unsigned-app.zip
+          path: build/ios/ipa/*.ipa
           if-no-files-found: error
           retention-days: 14
 
@@ -765,8 +748,9 @@ jobs:
           name: android-artifacts
           path: release-assets/android
 
-      - name: Download iOS artifacts
+      - name: Download iOS artifacts (if signed)
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: ios-artifacts
           path: release-assets/ios
@@ -781,7 +765,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-assets/dist
-          find release-assets -maxdepth 3 -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} release-assets/dist/ \;
+          find release-assets -maxdepth 3 -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' -o -name '*.dmg' \) -exec cp {} release-assets/dist/ \;
           ls -la release-assets/dist
           if ! find release-assets/dist -maxdepth 1 -type f | grep -q .; then
             echo "::error::No release artifacts were collected."
