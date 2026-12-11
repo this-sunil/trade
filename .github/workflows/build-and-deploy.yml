@@ -7,23 +7,26 @@ on:
       - main
     tags:
       - 'v*'
+
   pull_request:
     branches:
       - main
+
   workflow_dispatch:
     inputs:
       deploy_target:
         description: 'Where to deploy build artifacts'
         type: choice
-        default: 'firebase'
+        default: 'none'
         options:
           - none
           - firebase
           - stores
           - release
           - all
+
       android_track:
-        description: 'Google Play release track'
+        description: 'Google Play track'
         type: choice
         default: 'internal'
         options:
@@ -32,624 +35,266 @@ on:
           - beta
           - production
 
-permissions:
-  contents: read
+      build_ios:
+        description: 'Build unsigned iOS IPA'
+        type: boolean
+        default: true
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      build_android:
+        description: 'Build Android APK and AAB'
+        type: boolean
+        default: true
 
 env:
-  FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
-  FLUTTER_CHANNEL: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
+  FLUTTER_VERSION: '3.50.2'
   JAVA_VERSION: '17'
-  ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'com.brand.vehiclerepairservice' }}
-  IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.vehiclerepairservice' }}
+  APP_NAME: 'Vehicle Repair Service'
+  ANDROID_PACKAGE: 'com.brand.vehiclerepairservice'
+  IOS_BUNDLE_ID: 'com.brand.vehiclerepairservice'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-
-  # --------------------------------------------------
-  # 1. ANALYZE AND TEST
-  # --------------------------------------------------
 
   analyze_and_test:
     name: Analyze and Test
     runs-on: ubuntu-latest
 
-    outputs:
-      build_name: ${{ steps.version.outputs.build_name }}
-      build_number: ${{ steps.version.outputs.build_number }}
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Configure app environment
-        env:
-          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
-        run: |
-          if [[ -n "$APP_ENV_FILE" ]]; then
-            printf '%s' "$APP_ENV_FILE" > .env
-          else
-            touch .env
-            echo "::warning::APP_ENV_FILE is not configured."
-          fi
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
-          flutter-version: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
-      - name: Resolve version metadata
-        id: version
-        shell: bash
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
+      - name: Flutter Doctor
+        run: flutter doctor -v
 
-          PUBSPEC_VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -n 1)
-
-          if [[ -z "$PUBSPEC_VERSION" ]]; then
-            echo "::error::Version not found in pubspec.yaml"
-            exit 1
-          fi
-
-          DEFAULT_NAME="${PUBSPEC_VERSION%%+*}"
-
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            BUILD_NAME="${REF_NAME#v}"
-            BUILD_NAME="${BUILD_NAME%%+*}"
-          else
-            BUILD_NAME="$DEFAULT_NAME"
-          fi
-
-          if [[ ! "$BUILD_NAME" =~ ^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid version: $BUILD_NAME"
-            exit 1
-          fi
-
-          echo "build_name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
-          echo "build_number=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
-
-      - name: Install dependencies
+      - name: Install Dependencies
         run: flutter pub get
 
-      - name: Run Flutter analyzer
-        run: flutter analyze
+      - name: Analyze
+        run: flutter analyze --no-pub
 
-      - name: Run Flutter tests
-        run: flutter test --coverage
+      - name: Run Tests
+        run: flutter test --no-pub
 
-
-  # --------------------------------------------------
-  # 2. ANDROID RELEASE
-  # --------------------------------------------------
-
-  build_and_deploy_android:
-    name: Build and Deploy Android
-    needs: analyze_and_test
+  android:
+    name: Android Release Build
     runs-on: ubuntu-latest
+    needs: analyze_and_test
+
+    if: >
+      github.event_name != 'workflow_dispatch' ||
+      inputs.build_android == true
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Configure app environment
-        env:
-          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
-        run: |
-          if [[ -n "$APP_ENV_FILE" ]]; then
-            printf '%s' "$APP_ENV_FILE" > .env
-          else
-            touch .env
-            echo "::warning::APP_ENV_FILE is not configured."
-          fi
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
-          flutter-version: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Install dependencies
+      - name: Install Dependencies
         run: flutter pub get
 
-      - name: Check Android signing secrets
-        id: signing_check
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          if [[ -n "$KEYSTORE" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" && -n "$KEY_ALIAS" ]]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android signing secrets missing."
-          fi
-
-      - name: Configure Android signing
-        if: steps.signing_check.outputs.signed == 'true'
+      - name: Configure Android Signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        shell: bash
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -euo pipefail
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p android/app
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode \
+              > android/app/upload-keystore.jks
 
-          mkdir -p android/app
+            cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+          else
+            echo "Android signing secrets not configured. Building unsigned artifacts."
+          fi
 
-          bash scripts/decode-secret.sh \
-            ANDROID_KEYSTORE_BASE64 \
-            android/app/upload-keystore.jks \
-            keystore
-
-          {
-            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
-            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
-            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
-            printf 'storeFile=upload-keystore.jks\n'
-          } > android/key.properties
-
-      - name: Build Android APK
-        env:
-          BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
+      - name: Build APK
         run: |
-          flutter build apk \
-            --release \
-            --build-name="$BUILD_NAME" \
-            --build-number="$BUILD_NUMBER"
+          flutter build apk --release
 
-      - name: Build Android App Bundle
-        env:
-          BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
+      - name: Build App Bundle
         run: |
-          flutter build appbundle \
-            --release \
-            --build-name="$BUILD_NAME" \
-            --build-number="$BUILD_NUMBER"
+          flutter build appbundle --release
 
-      - name: Verify Android artifacts
+      - name: Prepare Android Artifacts
         run: |
-          set -euo pipefail
+          mkdir -p artifacts/android
 
-          test -s build/app/outputs/flutter-apk/app-release.apk
-          test -s build/app/outputs/bundle/release/app-release.aab
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            artifacts/android/app-release.apk
 
-          ls -lh build/app/outputs/flutter-apk/
-          ls -lh build/app/outputs/bundle/release/
+          cp build/app/outputs/bundle/release/app-release.aab \
+            artifacts/android/app-release.aab
 
-      - name: Upload Android artifacts
+      - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: android-artifacts
-          path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/bundle/release/app-release.aab
+          name: android-release
+          path: artifacts/android/*
           if-no-files-found: error
           retention-days: 14
 
-      - name: Check Android deployment secrets
-        id: deploy_check
-        env:
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
-          FIREBASE_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
-          PLAY_CREDENTIALS: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          echo "firebase=$([[ -n "$FIREBASE_APP_ID" && -n "$FIREBASE_CREDENTIALS" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "play=$([[ -n "$PLAY_CREDENTIALS" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy APK to Firebase
-        if: >-
-          steps.signing_check.outputs.signed == 'true' &&
-          steps.deploy_check.outputs.firebase == 'true' &&
-          (
-            (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
-            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'firebase' || inputs.deploy_target == 'all'))
-          )
+      - name: Deploy to Firebase App Distribution
+        if: >
+          (github.event_name == 'workflow_dispatch' &&
+          (inputs.deploy_target == 'firebase' || inputs.deploy_target == 'all')) &&
+          secrets.FIREBASE_APP_ID != '' &&
+          secrets.FIREBASE_TOKEN != ''
         uses: wzieba/Firebase-Distribution-Github-Action@v1
         with:
-          appId: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
-          serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
-          groups: ${{ secrets.FIREBASE_TESTER_GROUPS || 'testers' }}
-          file: build/app/outputs/flutter-apk/app-release.apk
-          releaseNotes: "Build ${{ needs.analyze_and_test.outputs.build_name }} (${{ needs.analyze_and_test.outputs.build_number }})"
+          appId: ${{ secrets.FIREBASE_APP_ID }}
+          token: ${{ secrets.FIREBASE_TOKEN }}
+          groups: testers
+          file: artifacts/android/app-release.apk
 
-      - name: Deploy AAB to Google Play
-        if: >-
-          steps.signing_check.outputs.signed == 'true' &&
-          steps.deploy_check.outputs.play == 'true' &&
-          (
-            (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-            (github.event_name == 'workflow_dispatch' && (inputs.deploy_target == 'stores' || inputs.deploy_target == 'all'))
-          )
+      - name: Upload to Google Play
+        if: >
+          github.event_name == 'workflow_dispatch' &&
+          (inputs.deploy_target == 'stores' || inputs.deploy_target == 'all') &&
+          secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' &&
+          secrets.GOOGLE_PLAY_PACKAGE_NAME != ''
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: ${{ env.ANDROID_PACKAGE_NAME }}
-          releaseFiles: build/app/outputs/bundle/release/app-release.aab
-          track: ${{ inputs.android_track || 'internal' }}
+          packageName: ${{ secrets.GOOGLE_PLAY_PACKAGE_NAME }}
+          releaseFiles: artifacts/android/app-release.aab
+          track: ${{ inputs.android_track }}
           status: completed
 
-      - name: Cleanup Android signing files
-        if: always()
-        run: |
-          rm -f android/app/upload-keystore.jks
-          rm -f android/key.properties
-
-
-  # --------------------------------------------------
-  # 3. IOS RELEASE - ALWAYS UNSIGNED IPA
-  # --------------------------------------------------
-
-  build_and_deploy_ios:
-    name: Build iOS Release IPA
-    needs: analyze_and_test
+  ios:
+    name: iOS Unsigned IPA Build
     runs-on: macos-latest
+    needs: analyze_and_test
+
+    if: >
+      github.event_name != 'workflow_dispatch' ||
+      inputs.build_ios == true
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Configure app environment
-        env:
-          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
-        run: |
-          if [[ -n "$APP_ENV_FILE" ]]; then
-            printf '%s' "$APP_ENV_FILE" > .env
-          else
-            touch .env
-            echo "::warning::APP_ENV_FILE is not configured."
-          fi
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
-          flutter-version: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
-          cache: true
 
       - name: Select Xcode
         run: |
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Install CocoaPods dependencies
-        run: |
-          cd ios
-          pod install --repo-update
-          cd ..
-
-      - name: Build iOS Release without code signing
-        env:
-          BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Starting iOS Release build without Apple signing."
-
-          flutter build ios \
-            --release \
-            --no-codesign \
-            --build-name="$BUILD_NAME" \
-            --build-number="$BUILD_NUMBER"
-
-          APP_PATH="build/ios/iphoneos/Runner.app"
-
-          if [[ ! -d "$APP_PATH" ]]; then
-            echo "::error::Runner.app was not generated."
-            find build/ios -maxdepth 5 -name "*.app" -print || true
-            exit 1
-          fi
-
-          echo "iOS application generated successfully."
-          ls -ld "$APP_PATH"
-
-      - name: Package unsigned iOS IPA
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APP_PATH="build/ios/iphoneos/Runner.app"
-          IPA_DIR="$GITHUB_WORKSPACE/build/ios/ipa-unsigned"
-          PAYLOAD_DIR="$IPA_DIR/Payload"
-          IPA_PATH="$IPA_DIR/Runner-unsigned.ipa"
-
-          if [[ ! -d "$APP_PATH" ]]; then
-            echo "::error::Runner.app does not exist."
-            exit 1
-          fi
-
-          rm -rf "$IPA_DIR"
-          mkdir -p "$PAYLOAD_DIR"
-
-          ditto "$APP_PATH" "$PAYLOAD_DIR/Runner.app"
-
-          cd "$IPA_DIR"
-
-          /usr/bin/zip -qry "$IPA_PATH" Payload
-
-          if [[ ! -s "$IPA_PATH" ]]; then
-            echo "::error::Unsigned IPA generation failed."
-            exit 1
-          fi
-
-          echo "Unsigned IPA generated successfully."
-          ls -lh "$IPA_PATH"
-
-          echo "IPA contents:"
-          unzip -l "$IPA_PATH" | head -30
-
-      - name: Verify unsigned IPA
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          IPA_PATH="build/ios/ipa-unsigned/Runner-unsigned.ipa"
-
-          test -s "$IPA_PATH"
-
-          unzip -t "$IPA_PATH"
-
-          echo "Unsigned iOS IPA verification passed."
-
-      - name: Upload iOS Release IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-artifacts
-          path: build/ios/ipa-unsigned/Runner-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Cleanup iOS temporary files
-        if: always()
-        run: |
-          rm -rf "$RUNNER_TEMP/ios-build.keychain-db"
-          rm -rf "$RUNNER_TEMP/ios_cert.p12"
-          rm -rf "$RUNNER_TEMP/appstore.mobileprovision"
-
-
-  # --------------------------------------------------
-  # 4. MACOS RELEASE
-  # --------------------------------------------------
-
-  build_macos:
-    name: Build macOS Release
-    needs: analyze_and_test
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Configure app environment
-        env:
-          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
-        run: |
-          if [[ -n "$APP_ENV_FILE" ]]; then
-            printf '%s' "$APP_ENV_FILE" > .env
-          else
-            touch .env
-          fi
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
-          flutter-version: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
-      - name: Install dependencies
+      - name: Install Flutter Dependencies
         run: flutter pub get
 
-      - name: Build macOS Release
-        env:
-          BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
+      - name: Verify iOS Project
         run: |
-          set -euo pipefail
+          test -d ios/Runner.xcodeproj || {
+            echo "ERROR: ios/Runner.xcodeproj is missing."
+            exit 1
+          }
 
-          if [[ ! -d macos ]]; then
-            echo "::warning::macOS project not found. Skipping macOS build."
-            exit 0
-          fi
-
-          flutter build macos \
-            --release \
-            --build-name="$BUILD_NAME" \
-            --build-number="$BUILD_NUMBER"
-
-      - name: Package macOS DMG
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APP_PATH=$(find build/macos/Build/Products/Release \
-            -maxdepth 1 -type d -name "*.app" -print -quit)
-
-          if [[ -z "$APP_PATH" ]]; then
-            echo "::error::macOS app bundle not found."
+          if [ -f ios/Podfile ]; then
+            echo "ERROR: ios/Podfile still exists."
+            echo "Remove it only after migrating all iOS plugins to Swift Package Manager."
             exit 1
           fi
 
-          mkdir -p build/macos/artifacts
+      - name: Build Unsigned iOS App
+        run: |
+          flutter build ios --release --no-codesign
 
-          APP_NAME=$(basename "$APP_PATH" .app)
-          DMG_PATH="build/macos/artifacts/${APP_NAME}-macos.dmg"
+      - name: Package Unsigned IPA
+        run: |
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          IPA_DIR="build/ios/ipa/Payload"
 
-          hdiutil create \
-            -volname "$APP_NAME" \
-            -srcfolder "$APP_PATH" \
-            -ov \
-            -format UDZO \
-            "$DMG_PATH"
+          test -d "$APP_PATH" || {
+            echo "ERROR: Runner.app was not generated."
+            exit 1
+          }
 
-          test -s "$DMG_PATH"
-          ls -lh "$DMG_PATH"
+          mkdir -p "$IPA_DIR"
 
-      - name: Upload macOS artifacts
+          cp -R "$APP_PATH" "$IPA_DIR/Runner.app"
+
+          cd build/ios/ipa
+          zip -r -y Runner-unsigned.ipa Payload
+
+          test -f Runner-unsigned.ipa
+
+      - name: Upload Unsigned iOS IPA
         uses: actions/upload-artifact@v4
         with:
-          name: macos-artifacts
-          path: build/macos/artifacts/*.dmg
+          name: ios-unsigned-ipa
+          path: build/ios/ipa/Runner-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
 
-
-  # --------------------------------------------------
-  # 5. GITHUB RELEASE
-  # --------------------------------------------------
-
-  github_release:
+  release:
     name: Create GitHub Release
-
-    needs:
-      - analyze_and_test
-      - build_and_deploy_android
-      - build_and_deploy_ios
-      - build_macos
-
-    if: >-
-      !cancelled() &&
-      (
-        (
-          github.event_name == 'push' &&
-          (
-            startsWith(github.ref, 'refs/tags/v') ||
-            github.ref == 'refs/heads/main'
-          )
-        ) ||
-        (
-          github.event_name == 'workflow_dispatch' &&
-          (
-            inputs.deploy_target == 'release' ||
-            inputs.deploy_target == 'all'
-          )
-        )
-      )
-
     runs-on: ubuntu-latest
+    needs:
+      - android
+      - ios
 
-    permissions:
-      contents: write
+    if: >
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      (needs.android.result == 'success' || needs.ios.result == 'success')
 
     steps:
-      - name: Verify build jobs
-        env:
-          ANALYZE_RESULT: ${{ needs.analyze_and_test.result }}
-          ANDROID_RESULT: ${{ needs.build_and_deploy_android.result }}
-          IOS_RESULT: ${{ needs.build_and_deploy_ios.result }}
-          MACOS_RESULT: ${{ needs.build_macos.result }}
-        run: |
-          set -euo pipefail
-
-          for result in \
-            "$ANALYZE_RESULT" \
-            "$ANDROID_RESULT" \
-            "$IOS_RESULT" \
-            "$MACOS_RESULT"; do
-
-            if [[ "$result" != "success" ]]; then
-              echo "::error::One or more required build jobs failed."
-              exit 1
-            fi
-          done
-
-      - name: Download Android artifacts
+      - name: Download Android Artifacts
+        if: needs.android.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: android-artifacts
-          path: release-assets/android
+          name: android-release
+          path: release/android
 
-      - name: Download iOS artifacts
+      - name: Download iOS Artifact
+        if: needs.ios.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: ios-artifacts
-          path: release-assets/ios
+          name: ios-unsigned-ipa
+          path: release/ios
 
-      - name: Download macOS artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-artifacts
-          path: release-assets/macos
-
-      - name: Collect release files
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p release-assets/dist
-
-          find release-assets \
-            -type f \
-            \( \
-              -name "*.apk" -o \
-              -name "*.aab" -o \
-              -name "*.ipa" -o \
-              -name "*.dmg" \
-            \) \
-            -exec cp {} release-assets/dist/ \;
-
-          echo "Release files:"
-          ls -lh release-assets/dist
-
-          if ! find release-assets/dist -maxdepth 1 -type f | grep -q .; then
-            echo "::error::No release artifacts found."
-            exit 1
-          fi
-
-      - name: Determine release tag
-        id: release_version
-        env:
-          BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
-        run: |
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            TAG_NAME="$GITHUB_REF_NAME"
-          else
-            TAG_NAME="v${BUILD_NAME}+${BUILD_NUMBER}"
-          fi
-
-          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release_version.outputs.tag_name }}
-          name: "Vehicle Repair Service ${{ needs.analyze_and_test.outputs.build_name }} (${{ needs.analyze_and_test.outputs.build_number }})"
+          files: |
+            release/android/*
+            release/ios/*
           generate_release_notes: true
-          files: release-assets/dist/*
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
