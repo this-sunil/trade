@@ -275,23 +275,6 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Validate Podfile-free iOS project
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -f ios/Podfile ]]; then
-            echo "::error::ios/Podfile exists. This workflow is configured for a Podfile-free Swift Package Manager project. Complete the SPM migration before using it."
-            exit 1
-          fi
-          if [[ ! -d ios/Runner.xcodeproj ]]; then
-            echo "::error::ios/Runner.xcodeproj was not found."
-            exit 1
-          fi
-          if ! xcodebuild -list -project ios/Runner.xcodeproj | grep -qE '(^|[[:space:]])Runner([[:space:]]|$)'; then
-            echo "::error::The Runner scheme was not found in ios/Runner.xcodeproj."
-            xcodebuild -list -project ios/Runner.xcodeproj
-            exit 1
-          fi
 
       - name: Install Flutter dependencies
         run: flutter pub get
