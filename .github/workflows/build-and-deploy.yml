@@ -39,48 +39,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Set these repository variables to match your project.
   FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '3.47.5' }}
   FLUTTER_CHANNEL: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
   JAVA_VERSION: ${{ vars.JAVA_VERSION || '17' }}
   ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'com.brand.vehiclerepairservice' }}
   IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.vehiclerepairservice' }}
   MACOS_APP_NAME: ${{ vars.MACOS_APP_NAME || 'vehicle_repair_service' }}
-
-# Configure the following GitHub Actions secrets as needed:
-#
-# App configuration:
-#   APP_ENV_FILE
-#
-# Android signing / Google Play:
-#   ANDROID_KEYSTORE_BASE64
-#   ANDROID_KEYSTORE_PASSWORD
-#   ANDROID_KEY_PASSWORD
-#   ANDROID_KEY_ALIAS
-#   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
-#
-# Firebase App Distribution:
-#   FIREBASE_ANDROID_APP_ID
-#   FIREBASE_IOS_APP_ID
-#   FIREBASE_SERVICE_CREDENTIALS
-#   FIREBASE_TESTER_GROUPS (optional; defaults to "testers")
-#
-# iOS signing / App Store Connect:
-#   IOS_BUILD_CERTIFICATE_BASE64
-#   IOS_P12_PASSWORD
-#   IOS_PROVISION_PROFILE_BASE64
-#   IOS_ADHOC_PROVISION_PROFILE_BASE64 (optional; for Firebase distribution)
-#   APPLE_TEAM_ID
-#   KEYCHAIN_PASSWORD (optional)
-#   APP_STORE_CONNECT_API_KEY_ID
-#   APP_STORE_CONNECT_ISSUER_ID
-#   APP_STORE_CONNECT_API_KEY_BASE64
-#
-# macOS signing (optional):
-#   MACOS_BUILD_CERTIFICATE_BASE64
-#   MACOS_P12_PASSWORD
-#   MACOS_SIGNING_IDENTITY
-#   KEYCHAIN_PASSWORD (optional)
 
 jobs:
   analyze_and_test:
@@ -445,13 +409,20 @@ jobs:
             exit 1
           fi
 
-      - name: Upload iOS artifacts
+      - name: Upload signed iOS IPA artifact
+        if: steps.ios_signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ios-artifacts
-          path: |
-            build/ios/ipa/*.ipa
-            build/ios/artifacts/Runner-unsigned.app.zip
+          name: ios-ipa-artifact
+          path: build/ios/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unsigned iOS app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-artifact
+          path: build/ios/artifacts/Runner-unsigned.app.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -573,11 +544,18 @@ jobs:
           name: android-artifacts
           path: release-assets/android
 
-      - name: Download iOS artifacts
+      - name: Download unsigned iOS artifact
         uses: actions/download-artifact@v4
         with:
-          name: ios-artifacts
+          name: ios-unsigned-artifact
           path: release-assets/ios
+
+      - name: Download signed iOS IPA artifact (if present)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa-artifact
+          path: release-assets/ios-ipa
 
       - name: Download macOS artifacts
         uses: actions/download-artifact@v4
@@ -590,7 +568,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets/dist
-          find release-assets -type f \( \
+          find release-assets -maxdepth 3 -type f \( \
             -name '*.apk' -o -name '*.aab' -o -name '*.ipa' -o \
             -name '*.dmg' -o -name '*.app.zip' \
           \) -exec cp {} release-assets/dist/ \;
