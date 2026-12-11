@@ -46,7 +46,6 @@ env:
   IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.vehiclerepairservice' }}
   MACOS_APP_NAME: ${{ vars.MACOS_APP_NAME || 'vehicle_repair_service' }}
   FLUTTER_FLAVOR: ${{ vars.FLUTTER_FLAVOR || 'production' }}
-  IOS_SCHEME: ${{ vars.IOS_SCHEME || 'production' }}
 
 # Required / Optional Repository Secrets:
 #
@@ -442,29 +441,40 @@ jobs:
           echo "profile_name=${APPSTORE_NAME}" >> "$GITHUB_OUTPUT"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build iOS release artifacts
+      - name: Build iOS release artifacts (without flavor)
         env:
           BUILD_NAME: ${{ needs.analyze_and_test.outputs.build_name }}
           BUILD_NUMBER: ${{ needs.analyze_and_test.outputs.build_number }}
+          IOS_SIGNING_ENABLED: ${{ steps.secrets_check.outputs.ios_signing }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "Building iOS flavor: ${FLUTTER_FLAVOR}"
-          flutter build ios \
-            --release \
-            --flavor "${FLUTTER_FLAVOR}" \
-            --no-codesign \
+
+          flutter build ios --release --no-codesign \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}"
+
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [[ ! -d "$APP_PATH" ]]; then
+            echo "::error::Expected iOS app was not generated at $APP_PATH"
+            find build/ios -maxdepth 5 -print || true
+            exit 1
+          fi
+
+          # No signing secrets: keep a downloadable unsigned app artifact.
+          if [[ "$IOS_SIGNING_ENABLED" != "true" ]]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/ios/ios-unsigned-app.zip
+            echo "Created unsigned iOS app artifact: build/ios/ios-unsigned-app.zip"
+          fi
 
       - name: Archive & export signed iOS IPA
         if: ${{ steps.ios_signing.outputs.signed == 'true' }}
         shell: bash
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
-            -scheme "${IOS_SCHEME}" \
-            -configuration "Release-${IOS_SCHEME}" \
-            -archivePath "build/ios/archive/${IOS_SCHEME}.xcarchive" \
+            -scheme Runner \
+            -configuration Release \
+            -archivePath "build/ios/archive/Runner.xcarchive" \
             archive \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="${{ steps.ios_signing.outputs.team_id }}" \
@@ -472,13 +482,13 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="${{ steps.ios_signing.outputs.profile_name }}"
 
           xcodebuild -exportArchive \
-            -archivePath "build/ios/archive/${IOS_SCHEME}.xcarchive" \
+            -archivePath "build/ios/archive/Runner.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptionsAppStore.plist" \
             -exportPath build/ios/ipa
 
           if [[ "${{ steps.ios_signing.outputs.adhoc_ready }}" == "true" ]]; then
             xcodebuild -exportArchive \
-              -archivePath "build/ios/archive/${IOS_SCHEME}.xcarchive" \
+              -archivePath "build/ios/archive/Runner.xcarchive" \
               -exportOptionsPlist "$RUNNER_TEMP/ExportOptionsAdHoc.plist" \
               -exportPath build/ios/ipa-adhoc
             ADHOC_IPA=$(find build/ios/ipa-adhoc -maxdepth 1 -name '*.ipa' -print -quit)
@@ -489,12 +499,14 @@ jobs:
             mv "$ADHOC_IPA" build/ios/ipa-adhoc/production-adhoc.ipa
           fi
 
-      - name: Upload signed iOS IPA artifact
-        if: ${{ steps.ios_signing.outputs.signed == 'true' }}
+      - name: Upload iOS release artifact (signed IPA or unsigned app)
+        if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: ios-artifacts
-          path: build/ios/ipa/*.ipa
+          path: |
+            build/ios/ipa/*.ipa
+            build/ios/ios-unsigned-app.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -753,9 +765,8 @@ jobs:
           name: android-artifacts
           path: release-assets/android
 
-      - name: Download iOS artifacts (if signed)
+      - name: Download iOS artifacts
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           name: ios-artifacts
           path: release-assets/ios
@@ -770,7 +781,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-assets/dist
-          find release-assets -maxdepth 3 -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' -o -name '*.dmg' \) -exec cp {} release-assets/dist/ \;
+          find release-assets -maxdepth 3 -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} release-assets/dist/ \;
           ls -la release-assets/dist
           if ! find release-assets/dist -maxdepth 1 -type f | grep -q .; then
             echo "::error::No release artifacts were collected."
