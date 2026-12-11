@@ -42,9 +42,9 @@ env:
   FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '3.50.2' }}
   FLUTTER_CHANNEL: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
   JAVA_VERSION: ${{ vars.JAVA_VERSION || '17' }}
-  ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'com.brand.vehiclerepairservice' }}
-  IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.vehiclerepairservice' }}
-  MACOS_APP_NAME: ${{ vars.MACOS_APP_NAME || 'vehicle_repair_service' }}
+  ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'com.brand.trade' }}
+  IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.brand.trade' }}
+  MACOS_APP_NAME: ${{ vars.MACOS_APP_NAME || 'trade' }}
 
 jobs:
   analyze_and_test:
@@ -582,6 +582,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}+{1}', needs.analyze_and_test.outputs.build_name, needs.analyze_and_test.outputs.build_number) }}
-          name: Vehicle Repair Service v${{ needs.analyze_and_test.outputs.build_name }} (${{ needs.analyze_and_test.outputs.build_number }})
+          name: Trade v${{ needs.analyze_and_test.outputs.build_name }} (${{ needs.analyze_and_test.outputs.build_number }})
           generate_release_notes: true
           files: release-assets/dist/*
